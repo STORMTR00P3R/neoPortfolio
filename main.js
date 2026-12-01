@@ -8,6 +8,7 @@ import { createBeyond } from './beyond.js';
 import { createSignals } from './signals.js';
 import { INTERESTS } from './interests.js';
 import { buildLogoFromPixels, hyperspaceJump } from './logo-pixels.js';
+import { createShip } from './ship/ship.js';
 
 const SUN_RADIUS = 6.5;
 const INSTANT = new URLSearchParams(location.search).has('instant'); // debug: skip tweens + boot
@@ -292,6 +293,28 @@ scene.add(sun);
 const pickables = [sun.userData.hit];
 const planets = PLANETS.map((data, pi) => buildPlanet(data, pi));
 
+/* The Ship: a small wireframe craft orbiting outside the planets. Click it (or DOCK SHIP / [D]) to board */
+const shipCraft = (() => {
+  const root = new THREE.Group();
+  const P = { nose: [0, 0, 1.3], wl: [-1, 0, -0.7], wr: [1, 0, -0.7], tail: [0, 0, -0.35], fin: [0, 0.45, -0.6], belly: [0, -0.18, -0.3] };
+  const E = [['nose', 'wl'], ['nose', 'wr'], ['wl', 'tail'], ['wr', 'tail'], ['nose', 'fin'], ['fin', 'tail'], ['nose', 'belly'], ['belly', 'wl'], ['belly', 'wr']];
+  const pos = [];
+  E.forEach(([a, b]) => pos.push(...P[a], ...P[b]));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  root.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#ffc857' })));
+  const engine = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), new THREE.MeshBasicMaterial({ color: '#ff9a3c' }));
+  engine.position.set(0, 0, -0.4);
+  root.add(engine);
+  root.scale.setScalar(1.5);
+  const hit = new THREE.Mesh(new THREE.SphereGeometry(1.8, 8, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.userData = { kind: 'ship' };
+  root.add(hit);
+  pickables.push(hit);
+  scene.add(root);
+  return { root, angle: 2.1, orbit: 55, speed: 0.012 };
+})();
+
 function buildPlanet(data, pi) {
   const R = data.radius;
   const rand = mulberry(data.seed);
@@ -503,6 +526,7 @@ const state = {
   timeScale: 1,
   idle: 0,
   beyond: false, // the ASCII visualizer outside the system is open
+  ship: false, // aboard the ship (the Rec Deck arcade), or docking with it
 };
 
 function worldPos(obj, v = new THREE.Vector3()) { return obj.getWorldPosition(v); }
@@ -582,6 +606,13 @@ function hashFor() {
 
 function fromHash() {
   const [, a, b] = location.hash.split('/');
+  if (a === 'ship') return enterShip({ push: false, cabinet: b || null });
+  if (state.ship) {
+    // browser back out of the ship
+    const same = location.hash === hashFor();
+    exitShip({ push: false });
+    if (same) return;
+  }
   if (a === 'beyond') return enterBeyond({ push: false });
   if (state.beyond) {
     // browser back out of Beyond: if it lands on the view we left from, just fly back to it
@@ -689,6 +720,13 @@ $('backBtn').addEventListener('click', goBack);
 
 function renderCrumbs() {
   const parts = [`<button data-go="system">SYSTEM</button>`];
+  if (state.ship) {
+    const cab = ship.cabinet;
+    parts.push(cab ? `<button data-go="ship">SHIP</button>` : `<span class="here">SHIP</span>`);
+    if (cab) parts.push(`<span class="here">${esc(ship.titleOf(cab))}</span>`);
+    $('crumbs').innerHTML = parts.join('<span class="sep">/</span>');
+    return;
+  }
   if (state.beyond) {
     $('crumbs').innerHTML = parts.concat(`<span class="here">BEYOND</span>`).join('<span class="sep">/</span>');
     return;
@@ -703,7 +741,8 @@ function renderCrumbs() {
 }
 $('crumbs').addEventListener('click', (e) => {
   const go = e.target.closest('button')?.dataset.go;
-  if (go === 'system') state.beyond ? exitBeyond() : goSystem();
+  if (go === 'system') state.ship ? exitShip() : state.beyond ? exitBeyond() : goSystem();
+  if (go === 'ship') { ship.route(null); history.pushState(null, '', '#/ship'); renderCrumbs(); }
   if (go === 'planet') goPlanet(state.planet);
 });
 
@@ -732,6 +771,7 @@ planets.forEach((p) => {
     c.label = mkLabel(`<span class="tag">▸ ${esc(c.data.name)}</span>`, 'civ', p.data.color, () => goCiv(p.index, ci));
   });
 });
+const shipLabel = mkLabel(`<span class="tag">⟐ THE SHIP</span><span class="sub">REC DECK · DOCK [D]</span>`, 'planet', '#ffc857', () => enterShip());
 function mkLabel(html, cls, color, onClick) {
   const el = document.createElement('div');
   el.className = `label ${cls} off`;
@@ -767,6 +807,7 @@ function updateLabels() {
       c.label.classList.toggle('active', focused && ci === state.civ);
     });
   });
+  placeLabel(shipLabel, _n.copy(shipCraft.root.position).add(_v.set(0, 2, 0)), sys && !state.ship && !state.beyond, 8, -30);
 }
 
 /* ---------- planet frame + leader line (focused views) ---------- */
@@ -860,6 +901,7 @@ canvas.addEventListener('pointerup', (e) => {
       if (u.kind === 'sun') goSun();
       else if (u.kind === 'planet') state.planet === u.planet ? null : goPlanet(u.planet);
       else if (u.kind === 'civ') goCiv(u.planet, u.civ);
+      else if (u.kind === 'ship') enterShip();
     }
   }
   drag = null;
@@ -906,6 +948,12 @@ function pick(e) {
 window.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea')) return;
   if (!booted) return;
+  if (state.ship) {
+    // aboard the ship, it gets every key first, so nothing leaks to the planets or Beyond
+    if (dockSkip) dockSkip(); // any key skips the docking flight
+    else ship.handleKey(e);
+    return;
+  }
   if (state.beyond) {
     // handled here and nowhere else, so 1–6 never reach the solar system's planet hotkeys
     const sig = parseInt(e.key, 10);
@@ -923,6 +971,7 @@ window.addEventListener('keydown', (e) => {
   const n = parseInt(e.key, 10);
   if (e.key === 'Escape') goBack();
   else if (e.key === 'ArrowRight' && state.view === 'system') enterBeyond();
+  else if ((e.key === 'd' || e.key === 'D') && state.view === 'system') enterShip();
   else if (e.key === '0') goSun();
   else if (n >= 1 && n <= planets.length) goPlanet(n - 1);
   else if (state.view === 'planet' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
@@ -974,6 +1023,13 @@ function frame() {
   const shell = sun.getObjectByName('sunShell');
   shell.material.uniforms.uTime.value = t;
   shell.rotation.y += dt * 0.03;
+
+  if (!state.ship) shipCraft.angle += dt * shipCraft.speed * state.timeScale;
+  {
+    const a = shipCraft.angle, R = shipCraft.orbit, y = 2.5 + Math.sin(t * 0.8) * 0.3;
+    shipCraft.root.position.set(Math.cos(a) * R, y, Math.sin(a) * R);
+    shipCraft.root.lookAt(Math.cos(a + 0.05) * R, y, Math.sin(a + 0.05) * R); // nose along its orbit
+  }
 
   planets.forEach((p, i) => {
     p.angle += dt * p.data.speed * state.timeScale;
@@ -1050,7 +1106,10 @@ let beyondSeq = 0; // guards against overlapping transitions
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function updateEdgeArrows() {
-  $('beyondEnter').classList.toggle('show', booted && !state.beyond && state.view === 'system');
+  const sysView = booted && !state.beyond && !state.ship && state.view === 'system';
+  $('beyondEnter').classList.toggle('show', sysView);
+  $('shipDock').classList.toggle('show', sysView);
+  $('shipExit').classList.toggle('show', state.ship);
   $('beyondExit').classList.toggle('show', state.beyond);
   $('beyondHud').classList.toggle('show', state.beyond);
 }
@@ -1116,7 +1175,7 @@ for (const id of ['beyondEnter', 'beyondExit']) {
 
 // swipes: from the right edge to leave the system, anywhere in Beyond to come back
 function inEdgeZone(x) {
-  return booted && !state.beyond && state.view === 'system' && x > window.innerWidth - 32;
+  return booted && !state.beyond && !state.ship && state.view === 'system' && x > window.innerWidth - 32;
 }
 let swipe = null;
 window.addEventListener('touchstart', (e) => {
@@ -1132,6 +1191,84 @@ window.addEventListener('touchend', (e) => {
   if (!state.beyond && dx < 0) enterBeyond();
   else if (state.beyond && dx > 0) exitBeyond();
 }, { passive: true });
+
+/* ======================================================================
+   THE SHIP — docking with the craft in orbit, and the Rec Deck aboard it (ship/ship.js)
+   ====================================================================== */
+const ship = createShip({
+  root: $('ship'), reduceMotion,
+  onLeave: () => exitShip(),
+  onRoute: (h) => { if (location.hash !== h) history.pushState(null, '', h); renderCrumbs(); },
+});
+let shipSaved = null, shipSeq = 0, dockSkip = null;
+
+// dock: the camera flies to the ship, the scene fades out, the deck fades in (~1.3s; any key or click skips)
+async function enterShip({ push = true, instant = false, cabinet = null } = {}) {
+  if (state.ship) { ship.route(cabinet); renderCrumbs(); return; }
+  if (state.beyond) return;
+  if (state.view !== 'system') goSystem({ push: false });
+  state.ship = true;
+  const seq = ++shipSeq;
+  shipSaved = { theta: rig.goal.theta, phi: rig.goal.phi, radius: rig.goal.radius, target: rig.targetGoal.clone(), min: rig.min, max: rig.max };
+  if (push) history.pushState(null, '', cabinet ? `#/ship/${cabinet}` : '#/ship');
+  renderCrumbs();
+  updateEdgeArrows();
+  let skip;
+  const skipped = new Promise((r) => (skip = r));
+  dockSkip = skip;
+  const onDown = () => dockSkip && dockSkip();
+  window.addEventListener('pointerdown', onDown);
+  const wait = (ms) => Promise.race([sleep(ms), skipped]);
+  document.body.classList.add('docking');
+  if (!instant && !reduceMotion) {
+    // reduced motion: no flight, just the fade
+    worldPos(shipCraft.root, rig.targetGoal);
+    rig.min = 1; rig.goal.radius = 4.5; rig.goal.phi = 1.2;
+    await wait(850);
+  }
+  if (seq === shipSeq) {
+    document.body.classList.add('leaving');
+    await wait(instant ? 0 : reduceMotion ? 250 : 450);
+  }
+  window.removeEventListener('pointerdown', onDown);
+  dockSkip = null;
+  if (seq !== shipSeq) return;
+  pause3D();
+  document.body.classList.remove('docking');
+  document.body.classList.add('in-ship');
+  ship.open(cabinet);
+  renderCrumbs();
+}
+
+// undock: the deck fades, the scene comes back and the camera flies back to where it was
+async function exitShip({ push = true } = {}) {
+  if (!state.ship) return;
+  state.ship = false;
+  const seq = ++shipSeq;
+  if (dockSkip) { dockSkip(); dockSkip = null; }
+  if (push) {
+    const h = hashFor();
+    history.pushState(null, '', h || location.pathname);
+  }
+  ship.close();
+  document.body.classList.remove('in-ship', 'docking');
+  renderCrumbs();
+  updateEdgeArrows();
+  await sleep(reduceMotion ? 150 : 300);
+  if (seq !== shipSeq) return;
+  resume3D();
+  if (shipSaved) {
+    const s = shipSaved;
+    rig.goal.theta = s.theta; rig.goal.phi = s.phi; rig.goal.radius = s.radius;
+    rig.targetGoal.copy(s.target);
+    rig.min = s.min; rig.max = s.max;
+    shipSaved = null;
+  }
+  document.body.classList.remove('leaving');
+}
+
+$('shipDock').addEventListener('click', (e) => { e.currentTarget.blur(); enterShip(); });
+$('shipExit').addEventListener('click', (e) => { e.currentTarget.blur(); exitShip(); });
 
 /* ======================================================================
    Boot sequence
@@ -1265,6 +1402,9 @@ function finishBoot({ handoff = 0 } = {}) {
   if (location.hash === '#/beyond') {
     goSystem({ push: false });
     enterBeyond({ push: false, instant: true });
+  } else if (location.hash.startsWith('#/ship')) {
+    goSystem({ push: false });
+    enterShip({ push: false, instant: true, cabinet: location.hash.split('/')[2] || null });
   } else if (location.hash) fromHash();
   else goSystem({ push: false });
 }

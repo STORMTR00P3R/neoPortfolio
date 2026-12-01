@@ -20,6 +20,30 @@
 </head>
 <body>
   <canvas id="scene"></canvas>
+  <!-- THE SHIP: the Rec Deck arcade (ship/ship.js). Hidden until you dock -->
+  <section class="ship" id="ship" aria-label="The Ship: Rec Deck arcade" inert>
+    <canvas class="deck-3d" aria-hidden="true"></canvas>
+    <div class="deck">
+      <header class="deck-head">
+        <div class="deck-kicker">THE SHIP // DECK 03</div>
+        <h2 class="deck-title">REC DECK</h2>
+      </header>
+      <div class="deck-cabinets" role="group" aria-label="Arcade cabinets"></div>
+      <div class="deck-plaques" aria-hidden="true"></div>
+      <section class="deck-scores panel" aria-label="High scores"></section>
+      <div class="deck-hints">← → SELECT · ENTER PLAY · ESC UNDOCK</div>
+    </div>
+    <div class="ship-game" inert>
+      <header class="game-head">
+        <button class="game-back" type="button">‹ DECK <span>[ESC]</span></button>
+        <div class="game-title"></div>
+      </header>
+      <div class="game-stage">
+        <div class="game-msg"></div>
+      </div>
+      <footer class="game-credit"></footer>
+    </div>
+  </section>
   <canvas id="beyond" aria-label="Beyond: an animated ASCII visualizer. Click to pause."></canvas>
   <div id="labels">
     <svg id="leader" aria-hidden="true"><polyline points="" /><circle r="11" /><circle r="3" class="dot" /></svg>
@@ -56,7 +80,7 @@
 
     <footer class="hud-bottom">
       <button class="back" id="backBtn" hidden>◂ SYSTEM VIEW</button>
-      <div class="hints" id="hints">DRAG ROTATE · SCROLL ZOOM · CLICK A PLANET · [1–5] JUMP · [ESC] BACK</div>
+      <div class="hints" id="hints">DRAG ROTATE · SCROLL ZOOM · CLICK A PLANET · [1–5] JUMP · [D] DOCK · [ESC] BACK</div>
     </footer>
 
     <!-- Beyond: the way out of (and back into) the solar system -->
@@ -66,6 +90,14 @@
     <button class="edge-arrow left" id="beyondExit" aria-label="Return to the solar system">
       <span class="chev">‹</span><span class="edge-label">RETURN</span>
     </button>
+    <!-- the way to the ship (bottom-left; Beyond's arrow owns the right edge) and back out of it -->
+    <button class="dock-btn" id="shipDock" type="button" aria-label="Dock with the ship: Rec Deck arcade">
+      <span class="dock-icon" aria-hidden="true">⟐</span> DOCK SHIP <span class="dock-key" aria-hidden="true">[D]</span>
+    </button>
+    <button class="edge-arrow left" id="shipExit" type="button" aria-label="Undock and return to the solar system">
+      <span class="chev">‹</span><span class="edge-label">RETURN</span>
+    </button>
+
     <div class="beyond-hud" id="beyondHud" aria-live="off">
       <button class="beyond-skip" id="beyondSkip" type="button">SKIP TO CORE ▸</button>
       <button class="beyond-replay" id="beyondReplay" type="button">↺ REPLAY</button>
