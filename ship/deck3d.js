@@ -14,6 +14,10 @@ import { PLANETS } from '../data.js';
 
 const SPACING = 2.4; // between cabinets
 const CAB_W = 1.1;
+// safe areas the camera always fits to the window (landscape). Deck: half-width / half-height in world units
+// around the view's centre. Game screen: the most of the window's width / height it may fill.
+const DECK_SAFE_W = 3.5, DECK_SAFE_H = 2.6;
+const SCREEN_FILL_W = 0.8, SCREEN_FILL_H = 0.72;
 
 /* ---------- hex-dot points, like the planets ---------- */
 function hexMaterial() {
@@ -51,49 +55,112 @@ function hexPoints(pts) {
   return new THREE.Points(g, hexMaterial());
 }
 
-/* ---------- the exhibits as flat silhouettes filled with hex dots, two layers deep ---------- */
-const inPoly = (x, y, poly) => {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+/* ---------- the two exhibits: a trophy and a miniature of the solar system, both in hex dots ---------- */
+const DOT = 0.026;
+// dots spread round a circle of radius r at height y (one ring of a lathe-turned shape)
+function ringDots(pts, r, y, color, size = DOT) {
+  const n = Math.max(6, Math.round((Math.PI * 2 * r) / DOT));
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + (Math.round(y / DOT) % 2) * (Math.PI / n);
+    pts.push({ x: Math.cos(a) * r, y, z: Math.sin(a) * r, color, size });
   }
-  return inside;
-};
-const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-const circle = (cx, cy, r, n = 14) => Array.from({ length: n }, (_, i) => [cx + r * Math.cos((i / n) * Math.PI * 2), cy + r * Math.sin((i / n) * Math.PI * 2)]);
-const MODELS = {
-  // a legendary blade (tribute): long blade, winged guard, wrapped grip, gem
-  blade: [
-    { color: '#8fb4ba', poly: [[0, -0.95], [0.065, -0.8], [0.065, 0.2], [-0.065, 0.2], [-0.065, -0.8]] },
-    { color: '#9a72e8', poly: [[-0.32, 0.42], [-0.06, 0.2], [0.06, 0.2], [0.32, 0.42], [0.13, 0.31], [0, 0.36], [-0.13, 0.31]] },
-    { color: '#6e58a8', poly: rect(-0.04, 0.34, 0.04, 0.64) },
-    { color: '#3fc9d6', poly: circle(0, 0.7, 0.065) },
-  ],
-  // a field rifle (tribute): stock, receiver, rail, barrel, magazine, grip
-  rifle: [
-    { color: '#6f8a8e', poly: [[-0.78, 0.02], [-0.78, 0.15], [-0.46, 0.13], [-0.46, 0.0]] },
-    { color: '#86a3a8', poly: rect(-0.46, -0.02, 0.26, 0.15) },
-    { color: '#3fc9d6', poly: rect(-0.3, 0.15, 0.2, 0.19) },
-    { color: '#6f8a8e', poly: rect(0.26, 0.05, 0.78, 0.09) },
-    { color: '#58686b', poly: [[-0.04, -0.02], [0.08, -0.02], [0.11, -0.32], [0.01, -0.32]] },
-    { color: '#58686b', poly: [[-0.29, -0.02], [-0.18, -0.02], [-0.22, -0.24], [-0.33, -0.24]] },
-  ],
-};
-function exhibitModel(id) {
-  const pts = [], step = 0.024;
-  for (const part of MODELS[id]) {
-    const xs = part.poly.map((p) => p[0]), ys = part.poly.map((p) => p[1]);
-    const col = new THREE.Color(part.color);
-    for (let y = Math.min(...ys), r = 0; y <= Math.max(...ys); y += step * 0.866, r++) {
-      for (let x = Math.min(...xs) + (r % 2 ? step / 2 : 0); x <= Math.max(...xs); x += step) {
-        if (!inPoly(x, y, part.poly)) continue;
-        for (const z of [-0.018, 0.018]) pts.push({ x, y, z, color: col, size: step * 0.9 });
+}
+// dots over a sphere (fibonacci spread)
+function sphereDots(pts, cx, cy, cz, r, color, size) {
+  const n = Math.max(30, Math.round((4 * Math.PI * r * r) / (size * size * 0.9)));
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (i / (n - 1)) * 2, rr = Math.sqrt(1 - y * y), th = golden * i;
+    pts.push({ x: cx + Math.cos(th) * rr * r, y: cy + y * r, z: cz + Math.sin(th) * rr * r, color, size });
+  }
+}
+
+// EXHIBIT 01: the Congressional App Challenge medal (grey: third place), hanging from a ribbon
+function buildMedal() {
+  const pts = [];
+  const face = new THREE.Color('#8a979c'), rim = new THREE.Color('#c3cdd0'), mark = new THREE.Color('#eef3f5');
+  const ribbonA = new THREE.Color('#4cf0ff'), ribbonB = new THREE.Color('#ff5d73');
+  const R = 0.26, cy = -0.12;
+  // the disc: a hex grid of dots on its front and back faces, with a brighter raised rim
+  for (let y = -R, r = 0; y <= R; y += DOT * 0.866, r++) {
+    for (let x = -R + (r % 2 ? DOT / 2 : 0); x <= R; x += DOT) {
+      const d = Math.hypot(x, y);
+      if (d > R) continue;
+      const col = d > R - DOT * 1.6 ? rim : face;
+      for (const z of [-0.018, 0.018]) pts.push({ x, y: cy + y, z, color: col, size: DOT });
+    }
+  }
+  // a five-point star standing proud on both faces
+  const inStar = (x, y) => {
+    const a = Math.atan2(y, x) + Math.PI / 2, k = (Math.PI * 2) / 5;
+    const t = (((a % k) + k) % k) / k; // 0..1 across one point
+    return Math.hypot(x, y) < 0.055 + 0.075 * (1 - Math.abs(t - 0.5) * 2);
+  };
+  for (let y = -0.14; y <= 0.14; y += DOT * 0.6) for (let x = -0.14; x <= 0.14; x += DOT * 0.6) {
+    if (inStar(x, y)) for (const z of [-0.03, 0.03]) pts.push({ x, y: cy + y, z, color: mark, size: DOT * 0.75 });
+  }
+  // the ribbon: two two-tone strips meeting in a V above the medal
+  for (const side of [-1, 1]) {
+    for (let t = 0; t <= 1; t += 0.04) {
+      for (let w = -0.05; w <= 0.05; w += DOT * 0.9) {
+        pts.push({ x: side * (0.03 + t * 0.15) + w, y: cy + R - 0.02 + t * 0.42, z: 0, color: w < 0 ? ribbonA : ribbonB, size: DOT * 0.9 });
       }
     }
   }
-  return hexPoints(pts);
+  const obj = hexPoints(pts);
+  // it sways on its ribbon rather than spinning all the way round
+  return { object: obj, materials: [obj.material], ringY: -0.5, anchorY: -0.58, update(T) { obj.rotation.y = Math.sin(T * 0.6) * 0.9; } };
 }
+
+// EXHIBIT 02: the morale officer: a rubber duck in a space helmet, bobbing gently
+function buildDuck() {
+  const group = new THREE.Group();
+  const yellow = new THREE.Color('#ffd23f'), orange = new THREE.Color('#ff8c2e'), dark = new THREE.Color('#1a1a1a');
+  const pts = [];
+  const blob = (cx, cy, cz, rx, ry, rz, color, size = DOT) => {
+    const tmp = [];
+    sphereDots(tmp, 0, 0, 0, 1, color, size / Math.max(rx, ry, rz));
+    tmp.forEach((p) => pts.push({ x: cx + p.x * rx, y: cy + p.y * ry, z: cz + p.z * rz, color, size }));
+  };
+  blob(0, -0.12, 0, 0.26, 0.17, 0.2, yellow); // body
+  blob(-0.24, -0.04, 0, 0.07, 0.07, 0.07, yellow); // tail tuft
+  blob(0.12, 0.13, 0, 0.13, 0.13, 0.13, yellow); // head
+  blob(0.27, 0.1, 0, 0.07, 0.03, 0.06, orange); // beak
+  for (const z of [-0.08, 0.08]) blob(0.2, 0.18, z, 0.018, 0.022, 0.018, dark, DOT * 0.7); // eyes
+  const duck = hexPoints(pts);
+  // solid parts write depth, so the nearer dot always wins as it turns (no head popping in and out)
+  duck.material.depthWrite = true; duck.renderOrder = 1;
+  group.add(duck);
+  // the helmet: a solid white shell with a gold-rimmed visor at the front (the duck shows through it),
+  // a chunky neck ring and a little lamp on the side
+  const hc = new THREE.Vector3(0.13, 0.13, 0), HR = 0.25;
+  const white = new THREE.Color('#e8eef0'), rimGold = new THREE.Color('#ffb347');
+  const shell = [], visor = [], raw = [];
+  sphereDots(raw, 0, 0, 0, 1, white, DOT / HR);
+  for (const p of raw) {
+    if (p.y < -0.55) continue; // open at the neck
+    const facing = p.x * 0.96 + p.y * 0.28; // the visor looks forward and slightly up
+    const pos = { x: hc.x + p.x * HR, y: hc.y + p.y * HR, z: hc.z + p.z * HR };
+    if (facing > 0.5) visor.push({ ...pos, color: new THREE.Color('#ffcf7a').multiplyScalar(0.3), size: DOT * 0.4 });
+    else if (facing > 0.38) visor.push({ ...pos, color: rimGold, size: DOT * 1.1 });
+    else shell.push({ ...pos, color: white.clone().multiplyScalar(0.5 + 0.3 * (p.y + 1) / 2), size: DOT * 0.95 });
+  }
+  shell.push({ x: hc.x - 0.04, y: hc.y + 0.1, z: HR * 0.97, color: new THREE.Color('#4cf0ff'), size: DOT * 2.2 }); // side lamp
+  const helmet = hexPoints(shell);
+  helmet.material.depthWrite = true; helmet.renderOrder = 2;
+  // the see-through visor goes on last and never hides what's behind it
+  const glassVisor = hexPoints(visor);
+  glassVisor.renderOrder = 3;
+  group.add(helmet, glassVisor);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 8, 32), new THREE.MeshBasicMaterial({ color: '#8f9ca0' }));
+  collar.position.set(hc.x - 0.01, hc.y - HR * 0.6, 0); collar.rotation.x = Math.PI / 2;
+  group.add(collar);
+  return {
+    object: group, materials: [duck.material, helmet.material, glassVisor.material], ringY: -0.42, anchorY: -0.5,
+    update(T) { group.rotation.y = T * 0.4; group.position.y = Math.sin(T * 1.3) * 0.03; group.rotation.z = Math.sin(T * 0.9) * 0.06; },
+  };
+}
+const EXHIBIT_BUILDERS = { medal: buildMedal, duck: buildDuck };
 
 /* ---------- a cabinet: a wireframe body (side profile extruded) with a live screen and a marquee ---------- */
 function cabinetBody(color) {
@@ -174,7 +241,8 @@ export function createDeck3D({ canvas, cabinets, reduceMotion = false, onFrame =
   const camera = new THREE.PerspectiveCamera(48, 1, 0.05, 200);
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.75, 0.5, 0.18);
+  // a selective glow: only genuinely bright things (neon edges, screens, highlights) bloom, so the exhibits keep their detail
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.35, 0.55);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   const materials = [];
@@ -241,44 +309,68 @@ export function createDeck3D({ canvas, cabinets, reduceMotion = false, onFrame =
     return { data: c, group, screen, kind: c.broken ? 'broken' : c.id };
   });
 
-  /* the exhibits on wall mounts either side */
+  /* the exhibits, floating over glowing rings on the back wall */
   const exhibits = [
-    { id: 'blade', pos: [-1.2, 3.5, -2.1], ry: 0, scale: 0.8 },
-    { id: 'rifle', pos: [1.25, 3.3, -2.1], ry: 0 },
+    { id: 'medal', pos: [-1.2, 3.2, -2.1], scale: 0.85 },
+    { id: 'duck', pos: [1.25, 3.1, -2.1], scale: 0.75 },
   ].map((e) => {
     const mount = new THREE.Group();
     mount.position.set(...e.pos);
-    mount.rotation.y = e.ry;
     mount.scale.setScalar(e.scale ?? 1);
-    const model = exhibitModel(e.id);
-    materials.push(model.material);
-    mount.add(model);
-    // a glowing ring the model floats over, and a dim backplate frame
+    const ex = EXHIBIT_BUILDERS[e.id]();
+    materials.push(...ex.materials);
+    mount.add(ex.object);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.45, 48), new THREE.MeshBasicMaterial({ color: '#ffc857', side: THREE.DoubleSide, transparent: true, opacity: 0.6 }));
-    ring.rotation.x = Math.PI / 2; ring.position.y = e.id === 'blade' ? -1.0 : -0.42; mount.add(ring);
+    ring.rotation.x = Math.PI / 2; ring.position.y = ex.ringY; mount.add(ring);
     scene.add(mount);
-    return { ...e, mount, model, anchor: new THREE.Vector3(0, e.id === 'blade' ? -1.08 : -0.5, 0) };
+    return { ...e, mount, update: ex.update, anchor: new THREE.Vector3(0, ex.anchorY, 0) };
   });
 
   /* camera: glides to the selected cabinet, flies into a screen to play */
-  let sel = 0, running = false, raf = 0, last = 0, T = 0, fly = null, stopAfterFrame = false;
+  let sel = 0, running = false, raf = 0, last = 0, T = 0, fly = null, stopAfterFrame = false, steady = false;
   const camPos = new THREE.Vector3(0, 1.7, 5.6), camLook = new THREE.Vector3(0, 1.1, 0);
   const goalPos = new THREE.Vector3(), goalLook = new THREE.Vector3();
   let W = 1, H = 1, portrait = false;
   function goals() {
+    // playing at a cabinet: its screen is the resting spot (recomputed here so a resize re-aims at it)
+    if (steady) { const { centre, front } = screenPose(sel); goalPos.copy(front); goalLook.copy(centre); return; }
     const g = cabs[sel].group;
     const x = g.position.x;
-    const dist = portrait ? 5.2 : 6.6;
+    // landscape: stand back just far enough that the deck's safe area (cabinets + exhibits) fits the window
+    // in both directions. On roughly square windows the width decides, so browsers whose toolbars differ
+    // in height still show the room at the same size. Phones (portrait) frame one cabinet at a time.
+    const tv = Math.tan((camera.fov * Math.PI) / 360);
+    const dist = portrait ? 5.2 : Math.max(DECK_SAFE_H / tv, DECK_SAFE_W / (tv * camera.aspect));
     goalPos.set(x * (portrait ? 0.95 : 0.3), portrait ? 1.8 : 2.0, dist);
     goalLook.set(x * (portrait ? 0.95 : 0.35), portrait ? 1.45 : 1.55, g.position.z);
   }
-  // the screen's centre and the point just in front of it, in world space
+  // the screen's centre and a viewing point in front of it, in world space. `dist` is chosen so the screen
+  // fills about half the view (the cabinet stays visible around it)
   function screenPose(i) {
     const s = cabs[i].screen.mesh;
     s.updateWorldMatrix(true, false);
     const centre = new THREE.Vector3().setFromMatrixPosition(s.matrixWorld);
     const normal = new THREE.Vector3(0, 0, 1).transformDirection(s.matrixWorld);
-    return { centre, front: centre.clone().addScaledVector(normal, 0.42) };
+    // close enough that the screen fills ~68% of the view's height or ~90% of its width, whichever fits first
+    // the screen fits within SCREEN_FILL_W of the window's width and SCREEN_FILL_H of its height
+    const t = 2 * Math.tan((camera.fov * Math.PI) / 360);
+    const dist = portrait ? Math.max(0.6 / (0.68 * t), 0.86 / (0.9 * t * camera.aspect))
+      : Math.max(0.6 / (SCREEN_FILL_H * t), 0.86 / (SCREEN_FILL_W * t * camera.aspect));
+    return { centre, front: centre.clone().addScaledVector(normal, dist) };
+  }
+  // where cabinet i's screen is on the page right now (CSS pixels)
+  function screenRect(i) {
+    const s = cabs[i].screen.mesh;
+    s.updateWorldMatrix(true, false);
+    // measure from where the camera is headed, not the last frame drawn (it may not have rendered yet)
+    camera.position.copy(camPos); camera.lookAt(camLook); camera.updateMatrixWorld();
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [px, py] of [[-0.43, -0.3], [0.43, -0.3], [0.43, 0.3], [-0.43, 0.3]]) {
+      const p = s.localToWorld(new THREE.Vector3(px, py, 0));
+      const q = project(p);
+      x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y);
+    }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
 
   function resize() {
@@ -327,11 +419,11 @@ export function createDeck3D({ canvas, cabinets, reduceMotion = false, onFrame =
       const k = reduceMotion ? 1 : 1 - Math.pow(0.04, dt);
       camPos.lerp(goalPos, k); camLook.lerp(goalLook, k);
     }
-    const sway = reduceMotion || fly ? 0 : 0.06;
+    const sway = reduceMotion || fly || steady ? 0 : 0.06; // still while playing in a cabinet
     camera.position.set(camPos.x + Math.sin(T * 0.35) * sway, camPos.y + Math.sin(T * 0.5) * sway * 0.5, camPos.z);
     camera.lookAt(camLook);
     materials.forEach((m) => (m.uniforms.uTime.value = T));
-    if (!reduceMotion) exhibits.forEach((e) => { e.model.rotation.y = T * 0.45; });
+    exhibits.forEach((e) => e.update(reduceMotion ? 1.5 : T)); // still under reduced motion
     // attract screens (the selected one at full rate, the others every other frame)
     cabs.forEach((c, i) => {
       if (i !== sel && Math.floor(T * 60) % 2) return;
@@ -360,24 +452,47 @@ export function createDeck3D({ canvas, cabinets, reduceMotion = false, onFrame =
     stop() { running = false; stopAfterFrame = false; cancelAnimationFrame(raf); if (fly) { const d = fly.done; fly = null; d(); } },
     // draw one more frame (so the room shows behind a game), then stop
     freeze() { if (running) stopAfterFrame = true; },
-    select(i) { sel = i; goals(); },
+    select(i) {
+      // already playing at this cabinet (ship.js re-selects it when a game opens): keep the camera at its
+      // screen. Resetting here sent it drifting back towards the deck in the frame before the room froze.
+      if (steady && i === sel) return;
+      sel = i; steady = false; goals();
+    },
     // jump the camera straight to the selected cabinet (no glide), e.g. when first boarding
-    snap() { goals(); camPos.copy(goalPos); camLook.copy(goalLook); },
-    // fly into cabinet i's screen; resolves when the screen fills the view
+    snap() { resize(); camPos.copy(goalPos); camLook.copy(goalLook); }, // resize() measures the window and sets the goals
+    // glide up to cabinet i's screen; resolves when it's there
     flyInto(i) {
-      sel = i;
-      if (reduceMotion) return Promise.resolve();
+      sel = i; steady = true;
+      if (reduceMotion) { this.atScreen(i); return Promise.resolve(); }
       const { centre, front } = screenPose(i);
+      // the screen becomes the camera's resting spot, so it can't drift back towards the deck view
+      // in the frames after it arrives (which would leave the game misaligned with the frozen cabinet)
+      goalPos.copy(front); goalLook.copy(centre);
       return new Promise((resolve) => {
-        fly = { t: 0, dur: 0.65, fromPos: camPos.clone(), fromLook: camLook.clone(), toPos: front, toLook: centre, done: resolve };
+        fly = { t: 0, dur: 0.7, fromPos: camPos.clone(), fromLook: camLook.clone(), toPos: front, toLook: centre, done: resolve };
       });
     },
-    // coming back from a game: start right at the screen and glide back out
-    pullBackFrom(i) {
-      sel = i; goals();
+    screenRect,
+    refit(i) {
+      resize();
+      this.atScreen(i);
+      camera.position.copy(camPos); camera.lookAt(camLook);
+      composer.render();
+      return screenRect(i);
+    },
+    // coming back from a game: glide back out from in front of the screen (where the camera stopped).
+    // If the game was opened straight from a link, the camera starts at the screen and pulls back from there.
+    pullBackFrom(i, { fromScreen = false } = {}) {
+      sel = i; steady = false; goals();
       if (reduceMotion) { camPos.copy(goalPos); camLook.copy(goalLook); return; }
+      if (fromScreen) { const { centre, front } = screenPose(i); camPos.copy(front); camLook.copy(centre); }
+    },
+    // put the camera in front of cabinet i's screen straight away (opening a game from a link)
+    atScreen(i) {
+      sel = i; steady = true;
       const { centre, front } = screenPose(i);
       camPos.copy(front); camLook.copy(centre);
+      goalPos.copy(front); goalLook.copy(centre);
     },
   };
 }

@@ -388,6 +388,7 @@ body.in-ship .ship { opacity: 1; visibility: visible; transition: opacity .45s e
 .ship.playing .deck { opacity: 0; visibility: hidden; }
 /* while the camera flies into a screen, the labels get out of the way */
 .ship.flying .deck { opacity: 0; transition: opacity .25s ease; }
+.ship.flying .deck * { pointer-events: none !important; } /* nothing on the deck reacts during the flight */
 .deck-head { position: absolute; top: 96px; left: 0; right: 0; text-align: center; pointer-events: none; }
 .deck-kicker { font-size: 10px; letter-spacing: .3em; color: var(--sun); }
 .deck-title { font-family: var(--display); font-weight: 700; font-size: 34px; letter-spacing: .22em; margin: 4px 0 0; color: #fff; text-shadow: 0 0 18px rgba(255, 200, 87, .45); }
@@ -448,6 +449,16 @@ body.in-ship .ship { opacity: 1; visibility: visible; transition: opacity .45s e
   opacity: 0; visibility: hidden;
 }
 .ship.playing .ship-game { opacity: 1; visibility: visible; transition: opacity .3s ease; }
+/* playing inside a cabinet: the stage sits over the cabinet's screen (ship.js sets its box), the room
+   around it dims a little, and the credit sits at the bottom */
+.ship-game::before { content: ''; position: absolute; inset: 0; z-index: -1; background: rgba(0, 3, 6, .35); pointer-events: none; }
+.ship.in-cab .game-stage {
+  position: fixed; margin: 0; flex: none; z-index: 1;
+  border: 0; clip-path: none; border-radius: 3px; background: #02090c;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent), 0 0 30px color-mix(in srgb, var(--c) 25%, transparent);
+}
+.ship.in-cab .game-credit { margin-top: auto; }
+.game-head, .game-credit { transition: opacity .3s ease; }
 .game-head { display: flex; align-items: center; gap: 18px; }
 .game-back { font-size: 12px; letter-spacing: .2em; color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); background: var(--panel); padding: 8px 14px; }
 .game-back span { color: var(--muted); }

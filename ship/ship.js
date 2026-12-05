@@ -99,8 +99,11 @@ export function createShip({ root, reduceMotion = false, onLeave, onRoute }) {
         <span class="cab-coin">${c.broken ? '— — —' : '▶ INSERT COIN'}</span>
       </span>`;
     b.addEventListener('pointerdown', (e) => { pointerType = e.pointerType; });
-    b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') select(i); });
-    b.addEventListener('focus', () => select(i));
+    // hover / focus only pick a cabinet while you're browsing the deck: during the flight into a cabinet the
+    // room slides under a still mouse, and a stray hover would otherwise re-aim the camera mid-flight
+    const browsing = () => !launching && !current;
+    b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && browsing()) select(i); });
+    b.addEventListener('focus', () => { if (browsing()) select(i); });
     b.addEventListener('click', () => {
       // touch: the first tap on another cabinet just brings it into view; tapping the selected one plays
       if (pointerType === 'touch' && i !== sel) { select(i); return; }
@@ -117,7 +120,32 @@ export function createShip({ root, reduceMotion = false, onLeave, onRoute }) {
     if (focus) buttons[sel].focus({ preventScroll: true });
   }
 
-  // play: the camera flies into the cabinet's screen, then the game takes over
+  // the game plays inside the cabinet: the stage sits exactly over the cabinet's screen on the page
+  function placeStage(rect) {
+    if (!rect) return;
+    stage.style.left = `${rect.x.toFixed(1)}px`; stage.style.top = `${rect.y.toFixed(1)}px`;
+    stage.style.width = `${rect.w.toFixed(1)}px`; stage.style.height = `${rect.h.toFixed(1)}px`;
+    root.classList.add('in-cab');
+  }
+  function unplaceStage() {
+    root.classList.remove('in-cab');
+    stage.style.left = stage.style.top = stage.style.width = stage.style.height = '';
+  }
+  // a quick CRT power-on / power-off flash on the screen
+  function crt(dir) {
+    if (reduceMotion) return Promise.resolve();
+    const on = [
+      { filter: 'brightness(3) saturate(.3)', transform: 'scaleY(.04)', offset: 0 },
+      { filter: 'brightness(2)', transform: 'scaleY(1)', offset: 0.35 },
+      { filter: 'brightness(1)', transform: 'scaleY(1)', offset: 1 },
+    ];
+    const frames = dir === 'on' ? on : on.slice().reverse().map((k) => ({ ...k, offset: 1 - k.offset }));
+    return stage.animate(frames, { duration: dir === 'on' ? 420 : 300, easing: 'ease-out' }).finished.catch(() => {});
+  }
+  // keep it lined up with the screen if the window changes size
+  window.addEventListener('resize', () => { if (isOpen && current && root.classList.contains('in-cab')) placeStage(room.refit(sel)); });
+
+  // play: the camera glides up to the cabinet, then its screen powers on and grows into the game
   async function launch(i) {
     const c = CABINETS[i];
     if (launching) return;
@@ -130,14 +158,15 @@ export function createShip({ root, reduceMotion = false, onLeave, onRoute }) {
     select(i);
     root.classList.add('flying');
     await room.flyInto(i);
-    launching = false;
+    if (!isOpen) { launching = false; return; }
     root.classList.remove('flying');
-    if (!isOpen) return;
-    showCabinet(c.id);
+    showCabinet(c.id, { rect: room.screenRect(i) });
     onRoute(`#/ship/${c.id}`);
+    await crt('on');
+    launching = false;
   }
 
-  function showCabinet(id) {
+  function showCabinet(id, { rect = null } = {}) {
     const i = CABINETS.findIndex((c) => c.id === id && !c.broken);
     if (i < 0) return showDeck();
     const c = CABINETS[i];
@@ -148,12 +177,26 @@ export function createShip({ root, reduceMotion = false, onLeave, onRoute }) {
     gameTitle.textContent = c.title;
     gameCredit.textContent = c.credit;
     gameMsg.innerHTML = c.load ? '' : `CABINET ${pad(i + 1)} IS STILL BEING INSTALLED<br><span>CHECK BACK SOON · [ESC] BACK TO THE DECK</span>`;
+    placeStage(rect);
     root.classList.add('playing');
     deck.setAttribute('inert', ''); gameView.removeAttribute('inert');
     root.querySelector('.game-back').focus({ preventScroll: true });
     if (c.load) startGame(c); // the game takes keyboard focus once it's running
   }
 
+  // back to the deck. Leaving a game with Esc / ‹ DECK shrinks it back into its cabinet first
+  async function leaveGame() {
+    if (launching || !current) return;
+    const animate = !reduceMotion && isOpen;
+    if (animate) {
+      launching = true;
+      await crt('off');
+      launching = false;
+      if (!isOpen || !current) return;
+    }
+    showDeck();
+    onRoute('#/ship');
+  }
   function showDeck() {
     loadSeq++;
     stopGame();
@@ -161,13 +204,14 @@ export function createShip({ root, reduceMotion = false, onLeave, onRoute }) {
     const fromGame = current !== null;
     current = null;
     root.classList.remove('playing');
+    unplaceStage();
     gameView.setAttribute('inert', ''); deck.removeAttribute('inert');
-    if (fromGame) room.pullBackFrom(sel); // glide back out of the screen you were playing
+    if (fromGame) room.pullBackFrom(sel); // glide back out from in front of the screen
     room.start();
     select(sel, { focus: isOpen });
   }
 
-  root.querySelector('.game-back').addEventListener('click', () => { showDeck(); onRoute('#/ship'); });
+  root.querySelector('.game-back').addEventListener('click', () => leaveGame());
 
   return {
     get isOpen() { return isOpen; },
@@ -180,7 +224,13 @@ export function createShip({ root, reduceMotion = false, onLeave, onRoute }) {
       root.removeAttribute('inert');
       room.select(sel);
       room.snap();
-      if (cabinetId) { room.start(); showCabinet(cabinetId); } else showDeck();
+      // straight from a link: start with the camera at that cabinet's screen, so leaving pulls back from it
+      if (cabinetId) {
+        const i = CABINETS.findIndex((c) => c.id === cabinetId && !c.broken);
+        if (i >= 0) room.atScreen(i);
+        room.start();
+        showCabinet(cabinetId, { rect: i >= 0 ? room.screenRect(i) : null });
+      } else showDeck();
     },
     // leaving the ship: stop whatever is running and hide everything
     close() {
@@ -199,7 +249,7 @@ export function createShip({ root, reduceMotion = false, onLeave, onRoute }) {
     handleKey(e) {
       if (launching) return true;
       if (e.key === 'Escape') {
-        if (current) { showDeck(); onRoute('#/ship'); } else onLeave();
+        if (current) leaveGame(); else onLeave();
         return true;
       }
       if (current) return true; // the game has its own keys

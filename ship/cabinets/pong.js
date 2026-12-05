@@ -173,9 +173,9 @@ export function createGame({ stage, reduceMotion = false, title = 'ORBIT PONG', 
   let flashText = null; // { text, color, t }
 
   function resize() {
-    const r = stage.getBoundingClientRect();
+    // layout size, not the on-screen box: the stage may be mid-animation (scaled) when the game starts
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = r.width; H = r.height;
+    W = stage.clientWidth; H = stage.clientHeight;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     portrait = H > W * 1.05;
     if (portrait) {
@@ -226,6 +226,10 @@ export function createGame({ stage, reduceMotion = false, title = 'ORBIT PONG', 
   }
 
   function render() {
+    // if the canvas ever disagrees with the size of its screen (e.g. it was measured mid-transition),
+    // re-measure now rather than drawing a stretched picture
+    const want = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(stage.clientWidth * want) || canvas.height !== Math.round(stage.clientHeight * want)) resize();
     const s = sim.state;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
