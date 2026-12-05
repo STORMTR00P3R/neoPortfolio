@@ -228,8 +228,9 @@ export function createGame({ stage, reduceMotion = false, title = 'SOLAR PINBALL
   let W = 0, H = 0, dpr = 1, scale = 1, ox = 0, oy = 0, layer = null;
   const pops = []; // floating score text
   // looks (drawing only): hex-dot planets and sun, a light trail on the ball, sparks on hits
-  const planetFx = PLANETS.map((p, i) => hexPlanet({ color: p.color, seed: i * 7 + 3, count: 170 }));
-  const sunFx = hexPlanet({ color: '#ffc857', seed: 91, count: 340, landShare: 0.62 });
+  // each planet uses its own seed from data.js, so its continents follow the same pattern as in the system
+  const planetFx = PLANETS.map((p, i) => hexPlanet({ color: p.color, seed: p.seed ?? i * 7 + 3, count: 260 }));
+  const sunFx = hexPlanet({ color: '#ffc857', seed: 91, count: 420, landShare: 1 }); // a sun: every dot drawn, just mottled (no oceans)
   const trail = glowTrail(reduceMotion ? 1 : 14);
   const fx = sparks();
   let frameDt = 1 / 60;
@@ -300,10 +301,16 @@ export function createGame({ stage, reduceMotion = false, title = 'SOLAR PINBALL
     ctx.beginPath(); ctx.arc(sun.x, sun.y, sun.r * (2.6 + sun.flash), 0, Math.PI * 2); ctx.fill();
     sunFx.draw(ctx, sun.x, sun.y, sun.r, { spin: spin * 0.6, glow: 0.35 + sun.flash * 2 });
 
-    // planet bumpers: hex-dot planets that brighten once lit and flare when hit
+    // planet bumpers. Once lit (counts towards SYSTEM ALIGNED) a slow pulse ripples out from it
     s.bumpers.forEach((o, i) => {
-      const lit = o.lit ? 0.35 + 0.15 * Math.sin(T * 4) : 0;
-      planetFx[i % planetFx.length].draw(ctx, o.x, o.y, o.r * (1 + o.flash * 0.18), { spin: spin + i, glow: lit + o.flash * 2.4 });
+      const pulse = reduceMotion ? 0.5 : (T * 0.9 + i * 0.2) % 1;
+      if (o.lit) {
+        ctx.strokeStyle = hexA(o.color, 0.55 * (1 - pulse)); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(o.x, o.y, o.r + 6 + pulse * 14, 0, Math.PI * 2); ctx.stroke();
+      }
+      planetFx[i % planetFx.length].draw(ctx, o.x, o.y, o.r * (1 + o.flash * 0.18), {
+        spin: spin + i, glow: o.flash * 2.4,
+      });
       ctx.strokeStyle = hexA(o.color, 0.35 + o.flash * 1.5); ctx.lineWidth = 1 + o.flash * 4;
       ctx.beginPath(); ctx.arc(o.x, o.y, o.r + 4 + o.flash * 8, 0, Math.PI * 2); ctx.stroke();
     });
@@ -360,6 +367,16 @@ export function createGame({ stage, reduceMotion = false, title = 'SOLAR PINBALL
     ctx.fillText(pad(s.score, 7), FIELD_CX, 72);
     ctx.font = '600 9px Inconsolata, monospace'; ctx.fillStyle = '#6c9aa1';
     ctx.fillText(`BALL ${Math.min(3, 4 - s.balls)}/3  ·  ALIGNED ×${s.ballsAligned}  ·  HIGH ${pad(Math.max(high, s.score), 7)}`, FIELD_CX, 88);
+    // the alignment tracker: one dot per planet, filled in its colour once lit
+    const litCount = s.bumpers.filter((o) => o.lit).length;
+    const gap = 14, x0 = FIELD_CX - ((s.bumpers.length - 1) * gap) / 2;
+    s.bumpers.forEach((o, i) => {
+      ctx.beginPath(); ctx.arc(x0 + i * gap, 103, 4, 0, Math.PI * 2);
+      if (o.lit) { ctx.fillStyle = o.color; ctx.fill(); }
+      else { ctx.strokeStyle = hexA(o.color, 0.5); ctx.lineWidth = 1; ctx.stroke(); }
+    });
+    ctx.fillStyle = '#6c9aa1'; ctx.font = '600 8px Inconsolata, monospace';
+    ctx.fillText(`${litCount}/${s.bumpers.length} TO ALIGN`, FIELD_CX, 120);
     if (mode === 'play' && sim.canLaunch && !s.charging) {
       // written up the lane, like the LAUNCH label
       ctx.save(); ctx.translate(380, 640); ctx.rotate(-Math.PI / 2);

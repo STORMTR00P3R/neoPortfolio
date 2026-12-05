@@ -7,11 +7,11 @@
 // with drawing, input and the start / pause / game-over screens.
 
 import { PLANETS } from '../../data.js';
-import { hexPlanet, glowTrail, glowBall, sparks, hexA } from './fx.js';
+import { hexPlanet, glowTrail, glowBall, sparks, hexA, mixHex } from './fx.js';
 
 export const CW = 800, CH = 500; // court units; the canvas scales them to fit
 const BALL_R = 7, PAD_W = 12, PAD_H = 92, PAD_X = 34;
-const PLANET_R = 40, GM = 2.6e6, SOFT = 45; // gravity strength and softening (keeps it gentle up close)
+const PLANET_R = 40, GM = 3.1e6, SOFT = 45; // gravity strength and softening (keeps it gentle up close)
 const BASE_SPEED = 400, SPEED_UP = 1.045, MAX_SPEED = 820;
 const PLAYER_SPEED = 560, CPU_SPEED = 260; // paddle speeds, units per second (CPU_SPEED is the difficulty knob)
 const CPU_REACTION = 0.2; // seconds before the CPU starts tracking a ball coming its way
@@ -23,7 +23,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export function createSim({ rand = Math.random, planet = null } = {}) {
   const p = planet ?? PLANETS[Math.floor(rand() * PLANETS.length)];
   const s = {
-    planet: { x: CW / 2, y: CH / 2, r: PLANET_R, name: p.name, color: p.color, flash: 0 },
+    planet: { x: CW / 2, y: CH / 2, r: PLANET_R, name: p.name, color: p.color, flash: 0, swapCool: 0 },
     ball: { x: CW / 2, y: 80, vx: 0, vy: 0, speed: BASE_SPEED },
     player: { y: CH / 2, dir: 0, target: null }, // dir from keys (-1, 0, 1); target from dragging
     cpu: { y: CH / 2, aimOffset: 0, reaction: 0 },
@@ -82,6 +82,7 @@ export function createSim({ rand = Math.random, planet = null } = {}) {
     c.y = clamp(c.y, PAD_H / 2, CH - PAD_H / 2);
 
     s.planet.flash = Math.max(0, s.planet.flash - dt);
+    s.planet.swapCool = Math.max(0, s.planet.swapCool - dt);
     if (s.serveTimer > 0) {
       s.serveTimer -= dt;
       if (s.serveTimer <= 0) serve();
@@ -116,6 +117,14 @@ export function createSim({ rand = Math.random, planet = null } = {}) {
       const vn = b.vx * nx + b.vy * ny;
       if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; }
       s.planet.flash = 0.3;
+      // every hit turns the centre into a different planet (one switch per bounce)
+      if (s.planet.swapCool === 0 && PLANETS.length > 1) {
+        const others = PLANETS.filter((q) => q.name !== s.planet.name);
+        const q = others[Math.floor(rand() * others.length)];
+        const fromName = s.planet.name, fromColor = s.planet.color;
+        s.planet.name = q.name; s.planet.color = q.color; s.planet.swapCool = 0.25;
+        s.events.push({ type: 'swap', fromName, fromColor });
+      }
       s.events.push({ type: 'planet' });
     }
 
@@ -165,8 +174,12 @@ export function createGame({ stage, reduceMotion = false, title = 'ORBIT PONG', 
   let W = 0, H = 0, dpr = 1, scale = 1, ox = 0, oy = 0, layer = null;
   const keys = { up: false, down: false };
   // looks (drawing only): a hex-dot planet, a glowing trail that shows the curve, sparks on hits
-  const planetFx = {};
-  const fxFor = (pl) => (planetFx[pl.name] ??= hexPlanet({ color: pl.color, seed: pl.name.length * 13 + 5, count: 520 }));
+  // a switch to a new planet fades in over
+  // SWAP_TIME, dot by dot (fromColor → the planet's colour), while the old name fades out
+  // every planet gets its own surface, from its seed in data.js, so it looks like itself in the system
+  const planetFx = Object.fromEntries(PLANETS.map((p, i) => [p.name, hexPlanet({ color: p.color, seed: p.seed ?? i * 7 + 3, count: 900 })]));
+  const SWAP_TIME = 0.7;
+  let swapMix = 1, fromColor = null, fromName = null;
   const trail = glowTrail(reduceMotion ? 1 : 18);
   const fx = sparks();
   let frameDt = 1 / 60;
@@ -212,9 +225,6 @@ export function createGame({ stage, reduceMotion = false, title = 'ORBIT PONG', 
     let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < 160; i++) { c.fillStyle = `rgba(160, 230, 240, ${0.12 + rnd() * 0.4})`; c.fillRect(rnd() * CW, rnd() * CH, 1.3, 1.3); }
     const pl = sim.state.planet;
-    c.strokeStyle = pl.color; c.lineWidth = 1;
-    [70, 110, 160, 220].forEach((r, i) => { c.globalAlpha = 0.16 - i * 0.03; c.beginPath(); c.arc(pl.x, pl.y, r, 0, Math.PI * 2); c.stroke(); });
-    c.globalAlpha = 1;
     c.setLineDash([8, 10]); c.strokeStyle = 'rgba(76, 240, 255, .25)'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(CW / 2, 0); c.lineTo(CW / 2, pl.y - pl.r - 14); c.moveTo(CW / 2, pl.y + pl.r + 14); c.lineTo(CW / 2, CH); c.stroke();
     c.setLineDash([]);
@@ -239,12 +249,28 @@ export function createGame({ stage, reduceMotion = false, title = 'ORBIT PONG', 
 
     // the planet: a slowly turning hex-dot planet that flares when the ball bounces off it
     const pl = s.planet;
-    fxFor(pl).draw(ctx, pl.x, pl.y, pl.r * (1 + pl.flash * 0.12), { spin: reduceMotion ? 0.5 : T * 0.3, glow: 0.15 + pl.flash * 2.5 });
-    ctx.strokeStyle = hexA(pl.color, 0.4 + pl.flash * 1.5); ctx.lineWidth = 1 + pl.flash * 4;
+    if (swapMix < 1) swapMix = Math.min(1, swapMix + frameDt / SWAP_TIME);
+    const m = swapMix * swapMix * (3 - 2 * swapMix); // eased
+    const from = swapMix < 1 && fromColor ? fromColor : pl.color;
+    const tint = mixHex(from, pl.color, m);
+    // its gravity-well rings, in the blended colour
+    ctx.strokeStyle = tint; ctx.lineWidth = 1;
+    [70, 110, 160, 220].forEach((r, i) => { ctx.globalAlpha = 0.16 - i * 0.03; ctx.beginPath(); ctx.arc(pl.x, pl.y, r, 0, Math.PI * 2); ctx.stroke(); });
+    ctx.globalAlpha = 1;
+    planetFx[pl.name].draw(ctx, pl.x, pl.y, pl.r * (1 + pl.flash * 0.12), { spin: reduceMotion ? 0.5 : T * 0.3, glow: 0.15 + pl.flash * 2.5, mix: m, fromPlanet: swapMix < 1 && fromName ? planetFx[fromName] : null });
+    ctx.strokeStyle = hexA(tint, 0.4 + pl.flash * 1.5); ctx.lineWidth = 1 + pl.flash * 4;
     ctx.beginPath(); ctx.arc(pl.x, pl.y, pl.r + 6 + pl.flash * 8, 0, Math.PI * 2); ctx.stroke();
-    // the planet's name sits under it on screen (in portrait that's towards your end of the court)
-    if (portrait) label(pl.name, pl.x - pl.r - 26, pl.y, '600 10px Inconsolata, monospace', pl.color);
-    else label(pl.name, pl.x, pl.y + pl.r + 22, '600 10px Inconsolata, monospace', pl.color);
+    // the planet's name sits under it on screen (in portrait that's towards your end of the court);
+    // during a switch the old name fades out as the new one fades in
+    const nameAt = (txt, col, a) => {
+      if (a <= 0.01) return;
+      ctx.globalAlpha = a;
+      if (portrait) label(txt, pl.x - pl.r - 26, pl.y, '600 10px Inconsolata, monospace', col);
+      else label(txt, pl.x, pl.y + pl.r + 22, '600 10px Inconsolata, monospace', col);
+      ctx.globalAlpha = 1;
+    };
+    if (swapMix < 1 && fromName) nameAt(fromName, fromColor, 1 - m);
+    nameAt(pl.name, pl.color, swapMix < 1 ? m : 1);
 
     // paddles: yours in the cabinet's colour, the CPU's in pink
     const paddle = (x, y, col) => {
@@ -337,7 +363,7 @@ export function createGame({ stage, reduceMotion = false, title = 'ORBIT PONG', 
   function newGame() {
     sim = createSim();
     layer = drawLayer();
-    trail.clear(); fx.clear(); flashText = null;
+    trail.clear(); fx.clear(); flashText = null; swapMix = 1; fromColor = fromName = null;
     mode = 'play';
   }
 
@@ -353,6 +379,7 @@ export function createGame({ stage, reduceMotion = false, title = 'ORBIT PONG', 
       for (const ev of s.events) {
         if (ev.type === 'hit') fx.burst(s.ball.x, s.ball.y, ev.side === 0 ? color : '#ff3cac', 10, 140);
         if (ev.type === 'planet') fx.burst(s.ball.x, s.ball.y, s.planet.color, 12, 120);
+        if (ev.type === 'swap') { fromColor = ev.fromColor; fromName = ev.fromName; swapMix = reduceMotion ? 1 : 0; fx.burst(s.planet.x, s.planet.y, s.planet.color, 26, 150); }
         if (ev.type === 'point') flashText = ev.who === 0 ? { text: 'POINT · YOU', color, t: 1 } : { text: 'POINT · CPU', color: '#ff3cac', t: 1 };
       }
       s.events.length = 0;

@@ -170,8 +170,11 @@ function cabinetBody(color) {
   geo.rotateY(-Math.PI / 2); // profile depth → world z (front is +z), extrusion → world x
   geo.translate(CAB_W / 2, 0, 0);
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.06), transparent: true, opacity: 0.92 })));
-  g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), new THREE.LineBasicMaterial({ color })));
+  // dark smoked glass: near-black with a whisper of the cabinet's colour, partly see-through, so the light
+  // comes from the edges and the screen (like the planets' rings and markers) rather than solid colour fills
+  const glass = new THREE.Color('#010407').lerp(new THREE.Color(color), 0.04);
+  g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: glass, transparent: true, opacity: 0.7, depthWrite: false })));
+  g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), new THREE.LineBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.8), transparent: true, opacity: 0.85 })));
   return g;
 }
 function canvasPlane(w, h, cw, ch) {
@@ -306,7 +309,16 @@ export function createDeck3D({ canvas, cabinets, reduceMotion = false, onFrame =
     knob.position.set(-0.2, 1.08, 0.46); group.add(knob);
     [0.1, 0.22].forEach((x) => { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 12), new THREE.MeshBasicMaterial({ color: c.color })); b.position.set(x, 1.06, 0.46); group.add(b); });
     scene.add(group);
-    return { data: c, group, screen, kind: c.broken ? 'broken' : c.id };
+    // a HUD ring on the floor that lights up under the selected cabinet
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.78, 0.8, 64), new THREE.MeshBasicMaterial({ color: c.color, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.set(0, 0.01, 0.1);
+    const ticks = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints([0, 1, 2, 3].flatMap((k) => { const a = (k * Math.PI) / 2; return [new THREE.Vector3(Math.cos(a) * 0.86, 0, Math.sin(a) * 0.86), new THREE.Vector3(Math.cos(a) * 0.98, 0, Math.sin(a) * 0.98)]; })),
+      new THREE.LineBasicMaterial({ color: c.color, transparent: true, opacity: 0.12 }),
+    );
+    ticks.position.set(0, 0.01, 0.1);
+    group.add(ring, ticks);
+    return { data: c, group, screen, ring, ticks, kind: c.broken ? 'broken' : c.id };
   });
 
   /* the exhibits, floating over glowing rings on the back wall */
@@ -424,6 +436,12 @@ export function createDeck3D({ canvas, cabinets, reduceMotion = false, onFrame =
     camera.lookAt(camLook);
     materials.forEach((m) => (m.uniforms.uTime.value = T));
     exhibits.forEach((e) => e.update(reduceMotion ? 1.5 : T)); // still under reduced motion
+    // the floor ring: bright and gently pulsing under the selected cabinet, faint under the others
+    cabs.forEach((c, i) => {
+      const want = i === sel ? 0.75 + (reduceMotion ? 0 : 0.2 * Math.sin(T * 3)) : 0.12;
+      c.ring.material.opacity += (want - c.ring.material.opacity) * Math.min(1, dt * 8);
+      c.ticks.material.opacity = c.ring.material.opacity;
+    });
     // attract screens (the selected one at full rate, the others every other frame)
     cabs.forEach((c, i) => {
       if (i !== sel && Math.floor(T * 60) % 2) return;
